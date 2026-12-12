@@ -178,6 +178,15 @@ self.addEventListener('fetch', (e) => {
    * dass ausgerechnet die Seite ohne Netz nicht kommt.
    */
   if (anfrage.mode === 'navigate') {
+    /*
+     * Nur der eigentliche Bucheinband gehört zum Offline-Start.
+     * Eigenständige HTML-Seiten unterhalb des App-Ordners (z. B.
+     * /world-engine/index.html) müssen ihre eigene Navigation erhalten.
+     * Sonst würde der Dienstbote jede Unterseite durch das Buch ersetzen.
+     */
+    const istBuchstart = ziel.href === START;
+    if (!istBuchstart) return;
+
     e.respondWith(
       (async () => {
         const hinterlegt = await caches.match(START);
