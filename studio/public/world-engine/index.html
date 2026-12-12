@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#e9e3d1">
+<title>Dragoncore · World Engine 0.1</title>
+<style>
+:root{color-scheme:light;--ink:#35483d;--muted:#758071;--paper:#f2ecdc;--line:#c9c1aa;--gold:#a77c45}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#d9dfd0;color:var(--ink);font-family:Georgia,'Times New Roman',serif}
+#world{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.hud{position:fixed;z-index:2;pointer-events:none}
+.top{top:max(14px,env(safe-area-inset-top));left:14px;right:14px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.brand,.panel{background:#f5efdfdf;border:1px solid #d4c9b3;border-radius:15px;box-shadow:0 7px 25px #34463620;backdrop-filter:blur(12px)}
+.brand{padding:10px 14px;max-width:min(72vw,390px)}
+.brand .eyebrow{font:10px/1.3 system-ui,sans-serif;letter-spacing:.16em;text-transform:uppercase;color:#8a795e}
+.brand h1{font-size:clamp(18px,4vw,25px);font-weight:normal;margin:3px 0 2px}
+.brand p{font:11px/1.4 system-ui,sans-serif;color:var(--muted);margin:0}
+.actions{display:flex;gap:7px;pointer-events:auto}
+button{border:1px solid #c8bda7;background:#f4eedf;color:#455747;border-radius:999px;padding:10px 12px;font:12px system-ui,sans-serif;box-shadow:0 4px 14px #34463615;min-height:40px}
+button:active{transform:translateY(1px);background:#e8dfcb}
+.bottom{left:14px;right:14px;bottom:max(14px,env(safe-area-inset-bottom));display:flex;justify-content:space-between;align-items:flex-end;gap:12px}
+.panel{padding:10px 13px;max-width:min(72vw,370px)}
+.panel strong{display:block;font-size:15px;font-weight:normal}
+.panel span{display:block;margin-top:3px;color:var(--muted);font:11px/1.4 system-ui,sans-serif}
+.hint{background:#f5efdfd9;border:1px solid #d4c9b3;border-radius:999px;padding:9px 12px;color:#586554;font:11px system-ui,sans-serif;box-shadow:0 4px 14px #34463615}
+#message{position:fixed;z-index:3;left:50%;bottom:calc(max(76px,env(safe-area-inset-bottom) + 70px));transform:translateX(-50%);background:#344a3fe8;color:#f8f0df;border-radius:999px;padding:8px 13px;font:11px system-ui,sans-serif;opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap}
+#message.show{opacity:1}
+@media(max-width:600px){.top{left:10px;right:10px}.brand{padding:9px 11px}.brand p{max-width:185px}.actions{gap:5px}.actions button{padding:9px 10px;font-size:11px}.bottom{left:10px;right:10px}.panel{padding:9px 11px}.hint{max-width:43vw;line-height:1.35;border-radius:13px}}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}
+</script>
+</head>
+<body>
+<canvas id="world" aria-label="Begehbare malerische Dragoncore-Waldlichtung"></canvas>
+<div class="hud top">
+  <div class="brand"><div class="eyebrow">Dragoncore · World Engine</div><h1>Die stille Waldlichtung</h1><p>Technikversuch 0.1 · painterly · Third Person · Hybridwelt</p></div>
+  <div class="actions"><button id="light">Abendlicht</button><button id="home">Kamera zentrieren</button></div>
+</div>
+<div class="hud bottom">
+  <div class="panel"><strong>Ein Ort zum Ankommen</strong><span id="state">Tippe auf den Boden, um loszugehen.</span></div>
+  <div class="hint">WASD · Tippen zum Gehen<br>Rechts ziehen: Umschauen</div>
+</div>
+<div id="message"></div>
+<script type="module">
+import * as THREE from 'three';
+
+const canvas=document.querySelector('#world');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));
+renderer.setSize(window.innerWidth,window.innerHeight,false);
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.12;
+
+const scene=new THREE.Scene();
+const skyMorning=new THREE.Color('#d9e3d5');
+const skyEvening=new THREE.Color('#d8bfa2');
+scene.background=skyMorning.clone();
+scene.fog=new THREE.Fog(skyMorning,48,142);
+
+const camera=new THREE.PerspectiveCamera(48,window.innerWidth/window.innerHeight,.1,260);
+let yaw=0.15,pitch=.28,distance=8.5;
+const clock=new THREE.Clock();
+const hemi=new THREE.HemisphereLight('#f7f0dc','#6f806c',2.0);scene.add(hemi);
+const sun=new THREE.DirectionalLight('#fff0d4',2.3);
+sun.position.set(-32,48,24);sun.castShadow=true;
+sun.shadow.mapSize.set(1024,1024);
+sun.shadow.camera.left=-42;sun.shadow.camera.right=42;sun.shadow.camera.top=42;sun.shadow.camera.bottom=-42;
+sun.shadow.bias=-.00025;scene.add(sun);scene.add(sun.target);
+
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function heightAt(x,z){
+  const broad=Math.sin(x*.052)*1.5+Math.cos(z*.047)*1.35;
+  const hill1=3.8*Math.exp(-((x-34)**2+(z+28)**2)/850);
+  const hill2=2.7*Math.exp(-((x+38)**2+(z-22)**2)/700);
+  const valley=-1.1*Math.exp(-((z-(-.22*x-3))**2)/85);
+  return broad+hill1+hill2+valley;
+}
+function seeded(seed){let s=seed>>>0;return()=>{s=(1664525*s+1013904223)>>>0;return s/4294967296}}
+const random=seeded(2812);
+
+// Terrain mesh with subtle vertex-color brushwork.
+const terrainGeo=new THREE.PlaneGeometry(150,150,112,112);
+terrainGeo.rotateX(-Math.PI/2);
+const pos=terrainGeo.attributes.position;
+const colors=[];
+const low=new THREE.Color('#8b9b79'),mid=new THREE.Color('#a5ae83'),high=new THREE.Color('#c0b894'),sunlit=new THREE.Color('#c8bd98');
+for(let i=0;i<pos.count;i++){
+  const x=pos.getX(i),z=pos.getZ(i),h=heightAt(x,z);
+  pos.setY(i,h);
+  const n=(Math.sin(x*.19+z*.13)+Math.cos(z*.23-x*.09))*.5;
+  let c=low.clone().lerp(mid,clamp((h+3)/7,0,1));
+  if(h>2)c.lerp(high,clamp((h-2)/4,0,.65));
+  c.lerp(sunlit,clamp(n*.12,0,.12));
+  colors.push(c.r,c.g,c.b);
+}
+terrainGeo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+terrainGeo.computeVertexNormals();
+const terrain=new THREE.Mesh(terrainGeo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:1}));
+terrain.receiveShadow=true;terrain.name='Terrain · Waldlichtung';scene.add(terrain);
+
+// River ribbon follows the low valley.
+const riverPoints=[[-72,18],[-48,8],[-28,9],[-8,2],[14,-3],[34,-15],[64,-20]].map(([x,z])=>new THREE.Vector3(x,heightAt(x,z)+.12,z));
+const riverCurve=new THREE.CatmullRomCurve3(riverPoints);
+function ribbon(curve,width,segments){
+  const vertices=[],indices=[],uv=[];
+  for(let i=0;i<=segments;i++){
+    const t=i/segments,p=curve.getPointAt(t),tan=curve.getTangentAt(t);
+    const side=new THREE.Vector3(-tan.z,0,tan.x).normalize();
+    const w=width*(.78+.22*Math.sin(t*Math.PI*5));
+    const a=p.clone().addScaledVector(side,w),b=p.clone().addScaledVector(side,-w);
+    a.y=heightAt(a.x,a.z)+.16;b.y=heightAt(b.x,b.z)+.16;
+    vertices.push(a.x,a.y,a.z,b.x,b.y,b.z);uv.push(0,t*8,1,t*8);
+    if(i<segments){const n=i*2;indices.push(n,n+1,n+2,n+1,n+3,n+2)}
+  }
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(indices);g.computeVertexNormals();return g;
+}
+const water=new THREE.Mesh(ribbon(riverCurve,2.1,100),new THREE.MeshStandardMaterial({color:'#78aeb0',roughness:.27,metalness:.04,transparent:true,opacity:.93,side:THREE.DoubleSide}));
+water.name='Bach';water.receiveShadow=true;scene.add(water);
+
+// A soft path crossing the clearing.
+const pathPoints=[[-62,-31],[-34,-18],[-10,-13],[18,-17],[42,-29],[68,-39]].map(([x,z])=>new THREE.Vector3(x,heightAt(x,z)+.08,z));
+const pathCurve=new THREE.CatmullRomCurve3(pathPoints);
+const path=new THREE.Mesh(new THREE.TubeGeometry(pathCurve,90,.95,7,false),new THREE.MeshStandardMaterial({color:'#c6b28f',roughness:1}));
+path.name='Waldweg';scene.add(path);
+
+// Instanced painterly trees: very few draw calls, gentle irregular silhouettes.
+const treeTrunkGeo=new THREE.CylinderGeometry(.22,.38,3.3,6);
+const canopyGeo=new THREE.IcosahedronGeometry(1,1);
+const trunkMat=new THREE.MeshStandardMaterial({color:'#776b55',roughness:1});
+const leafMat=new THREE.MeshStandardMaterial({color:'#789276',roughness:1,flatShading:true});
+const trunks=new THREE.InstancedMesh(treeTrunkGeo,trunkMat,95);
+const crowns=new THREE.InstancedMesh(canopyGeo,leafMat,95);
+trunks.castShadow=true;crowns.castShadow=true;
+const dummy=new THREE.Object3D();
+let treeCount=0;
+for(let i=0;i<95;i++){
+  const x=(random()-.5)*128,z=(random()-.5)*128;
+  const nearRiver=Math.abs(z-(-.22*x-3))<8;
+  const nearPath=Math.abs(z-(-.12*x-23))<7;
+  const nearHome=Math.hypot(x-15,z-16)<12;
+  if(nearRiver||nearPath||nearHome)continue;
+  const scale=.75+random()*.7,y=heightAt(x,z);
+  dummy.position.set(x,y+1.4*scale,z);dummy.scale.set(scale,scale,scale);dummy.rotation.y=random()*Math.PI;dummy.updateMatrix();trunks.setMatrixAt(treeCount,dummy.matrix);
+  dummy.position.set(x,y+3.5*scale,z);dummy.scale.set(2.1*scale,2.7*scale,1.9*scale);dummy.rotation.set((random()-.5)*.12,random()*Math.PI,(random()-.5)*.12);dummy.updateMatrix();crowns.setMatrixAt(treeCount,dummy.matrix);
+  const leafColor=new THREE.Color().setHSL(.27+random()*.045,.19+random()*.12,.37+random()*.12);
+  crowns.setColorAt(treeCount,leafColor);treeCount++;
+}
+trunks.count=treeCount;crowns.count=treeCount;scene.add(trunks,crowns);
+
+// Scattered stones use instancing too.
+const rockGeo=new THREE.DodecahedronGeometry(1,0),rockMat=new THREE.MeshStandardMaterial({color:'#a9a18b',roughness:1,flatShading:true});
+const rocks=new THREE.InstancedMesh(rockGeo,rockMat,34);let rockCount=0;
+for(let i=0;i<34;i++){const x=(random()-.5)*105,z=(random()-.5)*105;if(Math.abs(z-(-.22*x-3))<6)continue;const s=.22+random()*.48;dummy.position.set(x,heightAt(x,z)+s*.45,z);dummy.scale.set(s*1.3,s*.75,s);dummy.rotation.set(random(),random()*3,random());dummy.updateMatrix();rocks.setMatrixAt(rockCount++,dummy.matrix)}
+rocks.count=rockCount;rocks.castShadow=true;scene.add(rocks);
+
+// A small stylised cottage, deliberately a placeholder for later Blender GLB assets.
+const cottage=new THREE.Group();cottage.position.set(15,heightAt(15,16),16);
+const wall=new THREE.Mesh(new THREE.BoxGeometry(5.3,3.5,4.5),new THREE.MeshStandardMaterial({color:'#d8c6a2',roughness:1}));wall.position.y=1.75;wall.castShadow=true;wall.receiveShadow=true;cottage.add(wall);
+const roof=new THREE.Mesh(new THREE.ConeGeometry(4.5,2.7,4),new THREE.MeshStandardMaterial({color:'#8a7466',roughness:1,flatShading:true}));roof.position.y=4.5;roof.rotation.y=Math.PI/4;roof.castShadow=true;cottage.add(roof);
+const door=new THREE.Mesh(new THREE.BoxGeometry(.85,1.9,.12),new THREE.MeshStandardMaterial({color:'#78634e',roughness:1}));door.position.set(0,.95,2.31);cottage.add(door);
+const windowMat=new THREE.MeshStandardMaterial({color:'#e4c78c',emissive:'#8b6331',emissiveIntensity:.24});
+for(const x of [-1.65,1.65]){const win=new THREE.Mesh(new THREE.BoxGeometry(.72,.72,.13),windowMat);win.position.set(x,2.05,2.32);cottage.add(win)}
+scene.add(cottage);
+
+// Player: a readable, deliberately simple placeholder silhouette.
+const player=new THREE.Group();
+const coat=new THREE.Mesh(new THREE.CapsuleGeometry(.48,.95,4,8),new THREE.MeshStandardMaterial({color:'#647d70',roughness:1}));
+coat.position.y=1.05;coat.castShadow=true;player.add(coat);
+const head=new THREE.Mesh(new THREE.SphereGeometry(.34,12,10),new THREE.MeshStandardMaterial({color:'#d7b99b',roughness:1}));head.position.y=2.02;head.castShadow=true;player.add(head);
+const hair=new THREE.Mesh(new THREE.SphereGeometry(.36,10,8,0,Math.PI*2,0,Math.PI*.56),new THREE.MeshStandardMaterial({color:'#685847',roughness:1}));hair.position.y=2.12;player.add(hair);
+const pack=new THREE.Mesh(new THREE.BoxGeometry(.58,.68,.28),new THREE.MeshStandardMaterial({color:'#a17b51',roughness:1}));pack.position.set(0,1.1,-.42);player.add(pack);
+player.position.set(0,heightAt(0,28),28);scene.add(player);
+
+const targetMarker=new THREE.Mesh(new THREE.RingGeometry(.55,.72,32),new THREE.MeshBasicMaterial({color:'#f4e3b8',transparent:true,opacity:.85,side:THREE.DoubleSide}));
+targetMarker.rotation.x=-Math.PI/2;targetMarker.position.y=.2;targetMarker.visible=false;scene.add(targetMarker);
+
+const raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2();
+let destination=null,keys={},draggingCamera=false,lastPointer=null;
+function setDestination(x,z){destination=new THREE.Vector3(clamp(x,-70,70),0,clamp(z,-70,70));targetMarker.position.set(destination.x,heightAt(destination.x,destination.z)+.28,destination.z);targetMarker.visible=true;document.querySelector('#state').textContent='Du gehst ein Stück weiter durch die Lichtung.'}
+function cameraPoint(e){pointer.x=e.clientX/window.innerWidth*2-1;pointer.y=-(e.clientY/window.innerHeight)*2+1;raycaster.setFromCamera(pointer,camera);const hits=raycaster.intersectObject(terrain,false);if(hits.length)setDestination(hits[0].point.x,hits[0].point.z)}
+canvas.addEventListener('contextmenu',e=>e.preventDefault());
+canvas.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='mouse'&&e.button===2 || (e.pointerType==='touch'&&e.clientX>window.innerWidth*.56)){
+    draggingCamera=true;lastPointer={x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId);return;
+  }
+  if(e.pointerType==='mouse'&&e.button!==0)return;
+  cameraPoint(e);
+});
+canvas.addEventListener('pointermove',e=>{if(!draggingCamera||!lastPointer)return;const dx=e.clientX-lastPointer.x,dy=e.clientY-lastPointer.y;yaw-=dx*.006;pitch=clamp(pitch+dy*.004,-.05,.65);lastPointer={x:e.clientX,y:e.clientY}});
+function stopDrag(){draggingCamera=false;lastPointer=null}
+canvas.addEventListener('pointerup',stopDrag);canvas.addEventListener('pointercancel',stopDrag);
+canvas.addEventListener('wheel',e=>{distance=clamp(distance+e.deltaY*.008,5,13)},{passive:true});
+window.addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(e.key.toLowerCase()))e.preventDefault()});
+window.addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+window.addEventListener('blur',()=>keys={});
+
+let evening=false;
+document.querySelector('#light').addEventListener('click',()=>{
+  evening=!evening;
+  const color=evening?skyEvening:skyMorning;
+  scene.background.copy(color);scene.fog.color.copy(color);
+  sun.color.set(evening?'#ffd3a0':'#fff0d4');sun.intensity=evening?1.55:2.3;
+  hemi.intensity=evening?1.35:2.0;renderer.toneMappingExposure=evening?1.03:1.12;
+  document.querySelector('#light').textContent=evening?'Morgenlicht':'Abendlicht';
+  document.querySelector('#state').textContent=evening?'Warmes Abendlicht liegt über dem Tal.':'Der Morgen kehrt in die Lichtung zurück.';
+});
+document.querySelector('#home').addEventListener('click',()=>{yaw=.15;pitch=.28;distance=8.5;document.querySelector('#state').textContent='Die Kamera ist wieder hinter deiner Figur.'});
+function resize(){camera.aspect=window.innerWidth/window.innerHeight;camera.updateProjectionMatrix();renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));renderer.setSize(window.innerWidth,window.innerHeight,false)}
+window.addEventListener('resize',resize,{passive:true});
+
+const desiredCamera=new THREE.Vector3(),lookAt=new THREE.Vector3();
+const forward=new THREE.Vector3(),right=new THREE.Vector3();
+function animate(){
+  requestAnimationFrame(animate);
+  const dt=Math.min(clock.getDelta(),.04);
+  const move=new THREE.Vector3();
+  const front=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw));
+  const side=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw));
+  if(keys.w||keys.arrowup)move.add(front);
+  if(keys.s||keys.arrowdown)move.sub(front);
+  if(keys.a||keys.arrowleft)move.sub(side);
+  if(keys.d||keys.arrowright)move.add(side);
+  if(move.lengthSq()>0){move.normalize();destination=null;player.position.addScaledVector(move,dt*7);player.rotation.y=Math.atan2(move.x,move.z);document.querySelector('#state').textContent='Du wanderst über den Waldweg.'}
+  else if(destination){
+    forward.copy(destination).sub(player.position);forward.y=0;
+    const dist=forward.length();
+    if(dist<.55){destination=null;targetMarker.visible=false;document.querySelector('#state').textContent='Du bist angekommen. Die Lichtung liegt still vor dir.'}
+    else{forward.normalize();player.position.addScaledVector(forward,Math.min(dist,dt*5.2));player.rotation.y=Math.atan2(forward.x,forward.z)}
+  }
+  const groundY=heightAt(player.position.x,player.position.z);
+  player.position.y=THREE.MathUtils.damp(player.position.y,groundY,10,dt);
+  targetMarker.rotation.z+=dt*.35;
+  const horizontal=Math.cos(pitch)*distance,vertical=Math.sin(pitch)*distance+2.6;
+  desiredCamera.set(player.position.x+Math.sin(yaw)*horizontal,player.position.y+vertical,player.position.z+Math.cos(yaw)*horizontal);
+  camera.position.lerp(desiredCamera,1-Math.exp(-5*dt));
+  lookAt.set(player.position.x,player.position.y+1.25,player.position.z);
+  camera.lookAt(lookAt);
+  renderer.render(scene,camera);
+}
+animate();
+</script>
+</body>
+</html>
